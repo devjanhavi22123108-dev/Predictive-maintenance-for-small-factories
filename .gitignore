@@ -1,0 +1,51 @@
+# ---------- Virtual environments ----------
+.venv/
+venv/
+env/
+ENV/
+
+# ---------- Python temporary files ----------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
+
+# ---------- OS / editor noise ----------
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# ---------- Secrets (never commit) ----------
+.env
+.env.*
+*.key
+*.pem
+secrets.*
+credentials.*
+
+# ---------- Raw data: too large for Git, tracked by checksum instead ----------
+# The data files stay on disk, but Git only tracks the manifest, the
+# provenance README and the .gitkeep placeholders.
+data/raw/nasa_original/*
+data/raw/provided_cleaned/*
+!data/raw/nasa_original/.gitkeep
+!data/raw/provided_cleaned/.gitkeep
+
+# ---------- Processed / generated data (re-creatable from code) ----------
+data/processed/*
+!data/processed/.gitkeep
+
+# ---------- Large generated files ----------
+models/*
+!models/.gitkeep
+*.joblib
+*.pkl
+*.npy
+*.npz
+*.parquet
+*.h5
+reports/figures/
