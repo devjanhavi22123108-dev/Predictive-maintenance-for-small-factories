@@ -25,13 +25,18 @@ data/raw/
 |---|---|
 | `nasa_original/mill.mat` | Original NASA Milling Wear data (MATLAB v5 file dated 2007 in its header). Contains the machining parameters `DOC`, `feed`, `material` and `time` that the CSV lacks. |
 | `nasa_original/Readme.pdf` | Original documentation by K. Goebel (NASA Ames) and A. Agogino (UC Berkeley). Source of the experimental conditions, sensor descriptions and the 250 Hz sampling rate for the RMS-processed AE and vibration signals. |
-| `provided_cleaned/clean_milling_data.csv` | A **derived** file, not an original NASA file. **Who produced it and which cleaning steps were applied is unknown.** It must always be checked against `mill.mat`, never trusted by default. |
+| `provided_cleaned/clean_milling_data.csv` | A **derived** file, not an original NASA file. Made by a teammate of the project owner from the original data, using `scripts/teammate_clean_milling_data.py`. That script reshapes each run into one row per sample and drops the columns `DOC`, `feed`, `material` and `time`. It removes no runs, and it would have skipped rows with missing or infinite readings, but the original has none, so no rows were skipped. Running the script on this `mill.mat` reproduces the CSV value for value (checked; the two differ only in line-ending style, Windows versus Linux). |
 
 ## Where the files came from
 
-The three files were supplied by the project owner. The download source and
-date of the original NASA files are not recorded here and should be added
-by the project owner if known: `TODO (project owner)`.
+- `mill.mat` and `Readme.pdf`: supplied by the project owner. The website or link
+  they were originally downloaded from, and the date, are **not yet known**.
+  `TODO: ask the teammate who downloaded the data.`
+- `clean_milling_data.csv`: emailed to the project owner by a teammate, who made it
+  with `scripts/teammate_clean_milling_data.py`.
+- Not yet confirmed with the teammate: whether `mill.mat` is the exact file she
+  started from. Running her script on this `mill.mat` gives her CSV exactly,
+  which strongly suggests it is.
 
 ## Verifying your copy
 
