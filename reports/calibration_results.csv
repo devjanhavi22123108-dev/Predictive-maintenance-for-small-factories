@@ -1,0 +1,17 @@
+scenario,k,mode,MAE_before,MAE_after,cases_improved,n_cases,reduction_pct
+real,1,linear,0.0885,0.1071,1,8,-21.1098
+real,1,offset,0.0885,0.1071,1,8,-21.1098
+real,2,linear,0.089,0.0911,1,8,-2.3968
+real,2,offset,0.089,0.0927,1,8,-4.2342
+real,3,linear,0.0883,0.0828,4,8,6.1593
+real,3,offset,0.0883,0.0869,2,8,1.5041
+real,5,linear,0.0906,0.0759,7,8,16.1776
+real,5,offset,0.0906,0.0829,4,8,8.4865
+simulated_shift,1,linear,0.1615,0.1123,7,8,30.4983
+simulated_shift,1,offset,0.1615,0.1123,7,8,30.4983
+simulated_shift,2,linear,0.1612,0.0986,7,8,38.8547
+simulated_shift,2,offset,0.1612,0.1009,7,8,37.3957
+simulated_shift,3,linear,0.1609,0.0928,8,8,42.3458
+simulated_shift,3,offset,0.1609,0.097,7,8,39.6917
+simulated_shift,5,linear,0.1585,0.0862,8,8,45.5988
+simulated_shift,5,offset,0.1585,0.0941,7,8,40.5958
