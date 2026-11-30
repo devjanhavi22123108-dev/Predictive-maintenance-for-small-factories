@@ -141,6 +141,15 @@ class TestDemoData(unittest.TestCase):
         with self.assertRaises(AssertionError):
             dd.build_demo_table(oof.iloc[1:], table)        # drops the first ridge row
 
+    def test_quality_columns_are_added_when_given(self):
+        table, oof = self._inputs()
+        quality = pd.DataFrame({"case": [1, 1, 2], "run": [1, 2, 1],
+                                "dc_ceiling_share": [0.0, 0.5, 0.9], "n_corrupt_ignored": [0, 0, 5]})
+        out = dd.build_demo_table(oof, table, quality=quality)
+        self.assertEqual(list(out.columns), dd.BASE_COLUMNS + dd.QUALITY_COLUMNS)
+        self.assertEqual(out["n_corrupt_ignored"].tolist(), [0, 0, 5])
+        self.assertEqual(out["dc_ceiling_share"].tolist(), [0.0, 0.5, 0.9])
+
     def test_output_is_not_allowed_inside_raw(self):
         with self.assertRaises(PermissionError):
             paths.safe_output_path(paths.RAW_DIR / "demo_predictions.csv")

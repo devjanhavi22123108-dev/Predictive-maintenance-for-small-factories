@@ -258,3 +258,297 @@ def plot_signals(signals, start, mask, title=""):
         fig.suptitle(title, fontsize=10)
     fig.tight_layout()
     return fig
+
+
+# ==========================================================================
+# Round 1 additions: suggested actions, alerts, evidence, fleet history
+# ==========================================================================
+DEFAULT_MARGIN = 0.10          # "confirm by measuring" band around the Replace limit (mm)
+HIGH_WEAR_NOTE_FROM = 0.8      # the model tends to underestimate beyond this (see error analysis)
+CEILING_NOTE_FROM = 0.05       # share of the cut with DC current at its ceiling worth a note
+
+PRIORITY_LABELS = {1: "1 - Act now", 2: "2 - Confirm, then act", 3: "3 - Confirm",
+                   4: "4 - Plan", 5: "5 - No action"}
+STATUS_RANK = {"OK": 0, "Watch": 1, "Replace": 2}
+AGREEMENT_LABELS = ("Same", "Estimate earlier (early alert)", "Estimate later (late alert)")
+
+
+def with_labels(df):
+    """Copy of the demo table with Tool and Material columns for display."""
+    out = df.copy()
+    out["Tool"] = out["case"].astype(int)
+    if "material" in out.columns:
+        out["Material"] = out["material"].map(lambda m: MATERIAL_NAMES.get(int(m), "unknown")
+                                              if pd.notna(m) else "")
+    else:
+        out["Material"] = ""
+    return out
+
+
+def action_for(estimate, watch, replace, margin=DEFAULT_MARGIN, ceiling_share=None, n_corrupt=None):
+    """Suggested action for one tool, from simple transparent rules.
+
+    Primary action follows the status (Replace now / Plan a tool change / Keep running).
+    `confirm` is True when the estimate lies within `margin` of the Replace limit: the
+    estimate's typical error could put the true wear on the other side of the limit, so
+    the tool should be measured before the decision is made.
+    """
+    status = status_for(estimate, watch, replace)
+    confirm = abs(estimate - replace) < margin
+    action = {"Replace": "Replace now", "Watch": "Plan a tool change", "OK": "Keep running"}[status]
+    if action == "Replace now":
+        priority = 2 if confirm else 1
+    elif action == "Plan a tool change":
+        priority = 3 if confirm else 4
+    else:
+        priority = 5
+
+    if status == "Replace":
+        text = f"Estimated wear {estimate:.2f} mm is at or above the Replace limit ({replace:.2f} mm)."
+    elif status == "Watch":
+        text = (f"Estimated wear {estimate:.2f} mm is above the Watch limit ({watch:.2f} mm) "
+                f"but below the Replace limit ({replace:.2f} mm).")
+    else:
+        text = f"Estimated wear {estimate:.2f} mm is below the Watch limit ({watch:.2f} mm)."
+    if confirm:
+        text += (f" It is within {margin:.2f} mm of the Replace limit, so confirm by measuring the tool "
+                 "before deciding.")
+    notes = []
+    if estimate >= HIGH_WEAR_NOTE_FROM:
+        notes.append("above about 0.8 mm the model tends to underestimate, so the real wear is probably higher")
+    if ceiling_share is not None and pd.notna(ceiling_share) and ceiling_share >= CEILING_NOTE_FROM:
+        notes.append(f"the DC current sat at its ceiling for {ceiling_share:.0%} of the cut, and estimates "
+                     "are a little less accurate in such runs")
+    if n_corrupt is not None and pd.notna(n_corrupt) and n_corrupt > 0:
+        notes.append(f"{int(n_corrupt)} corrupted sensor readings were ignored")
+    if notes:
+        text += " Note: " + "; ".join(notes) + "."
+    return {"action": action, "confirm": bool(confirm), "priority": priority, "reason": text}
+
+
+def checklist_for(action, confirm):
+    """Generic suggested steps. To be adapted to a shop's own procedure."""
+    steps = []
+    if confirm:
+        steps.append("Measure the flank wear (VB) of this tool before deciding: the estimate is close to the limit.")
+    if action == "Replace now":
+        steps += ["Change the cutting insert at the next safe stop.",
+                  "Measure the flank wear (VB) of the removed insert and record it with the run number.",
+                  "Keep that measurement: measured values are what a recalibration needs."]
+    elif action == "Plan a tool change":
+        steps += ["Schedule a tool change at the next convenient stop.",
+                  "Check this tool again after the next run."]
+    else:
+        steps += ["No action needed now.", "Check this tool again after the next run."]
+    return steps
+
+
+def action_table(df, upto_run, watch, replace, margin=DEFAULT_MARGIN):
+    """One row per tool with data up to `upto_run`, sorted most urgent first."""
+    d = with_labels(df)
+    rows = []
+    for case, full in d.groupby("case"):
+        g = full[full["run"] <= upto_run].sort_values("run")
+        if g.empty:
+            continue
+        last = g.iloc[-1]
+        est = float(last["VB_estimated"])
+        info = action_for(est, watch, replace, margin,
+                          last["dc_ceiling_share"] if "dc_ceiling_share" in g.columns else None,
+                          last["n_corrupt_ignored"] if "n_corrupt_ignored" in g.columns else None)
+        rows.append({
+            "Priority": PRIORITY_LABELS[info["priority"]],
+            "Tool": int(case),
+            "Material": last["Material"],
+            "Suggested action": info["action"],
+            "Confirm first?": "Yes" if info["confirm"] else "",
+            "Latest run": int(last["run"]),
+            "Estimated wear (mm)": round(est, 3),
+            "Measured wear (mm)": round(float(last["VB_measured"]), 3) if pd.notna(last["VB_measured"]) else np.nan,
+            "Wear vs Replace limit (%)": round(100 * est / replace, 0),
+            "Trend": [round(float(v), 3) for v in g["VB_estimated"]],
+            "Why": info["reason"],
+            "_priority": info["priority"],
+        })
+    out = pd.DataFrame(rows)
+    if out.empty:
+        return out
+    out = out.sort_values(["_priority", "Estimated wear (mm)"], ascending=[True, False]).reset_index(drop=True)
+    return out
+
+
+def shift_summary(actions, n_tools, upto_run):
+    """One plain sentence about the current picture."""
+    if actions.empty:
+        return f"At run {upto_run}: no tool has a recorded run yet."
+    n_now = int((actions["Suggested action"] == "Replace now").sum())
+    n_confirm = int((actions["Confirm first?"] == "Yes").sum())
+    n_plan = int((actions["Suggested action"] == "Plan a tool change").sum())
+    n_ok = int((actions["Suggested action"] == "Keep running").sum())
+    no_data = n_tools - len(actions)
+    text = (f"At run {upto_run}: {n_now} of {n_tools} tools at or above the Replace limit, "
+            f"{n_plan} to plan a change for, {n_ok} fine; {n_confirm} should be measured to confirm.")
+    if no_data:
+        text += f" {no_data} tool(s) have no recorded run yet."
+    return text
+
+
+def alert_log(df, upto_run, watch, replace):
+    """Events up to `upto_run`: the first time each tool's estimate reached each limit."""
+    events = []
+    for case, g in df.groupby("case"):
+        g = g[g["run"] <= upto_run].sort_values("run")
+        for level, name in ((watch, "Watch"), (replace, "Replace")):
+            hit = g[g["VB_estimated"] >= level]
+            if not hit.empty:
+                first = hit.iloc[0]
+                events.append({"Run": int(first["run"]), "Tool": int(case),
+                               "Event": f"Estimate reached the {name} limit ({level:.2f} mm)",
+                               "Estimated wear (mm)": round(float(first["VB_estimated"]), 3)})
+    out = pd.DataFrame(events, columns=["Run", "Tool", "Event", "Estimated wear (mm)"])
+    return out.sort_values(["Run", "Tool"]).reset_index(drop=True)
+
+
+def _rank(values, watch, replace):
+    values = np.asarray(values, dtype=float)
+    return np.where(values >= replace, 2, np.where(values >= watch, 1, 0))
+
+
+def status_agreement(df, watch, replace):
+    """How often the status from the estimate equals the status from the measured wear."""
+    d = df[df["VB_measured"].notna()]
+    est, meas = _rank(d["VB_estimated"], watch, replace), _rank(d["VB_measured"], watch, replace)
+    n = len(d)
+    same, early, late = int((est == meas).sum()), int((est > meas).sum()), int((est < meas).sum())
+    return {"n": n, "same": same, "early": early, "late": late,
+            "pct_same": (100 * same / n) if n else float("nan")}
+
+
+def decision_evidence(df, watch, replace, margin=DEFAULT_MARGIN):
+    """Evidence about the Replace call at the current limits, from the held-out estimates."""
+    d = df[df["VB_measured"].notna()]
+    n = len(d)
+    est_r = d["VB_estimated"].to_numpy(float) >= replace
+    meas_r = d["VB_measured"].to_numpy(float) >= replace
+    near = np.abs(d["VB_estimated"].to_numpy(float) - replace) < margin
+    wrong = est_r != meas_r
+    flagged, truly = int(est_r.sum()), int(meas_r.sum())
+    both = int((est_r & meas_r).sum())
+    out = {"n": n, "flagged_replace": flagged, "flagged_and_truly": both, "truly_replace": truly,
+           "false_alarms": int((est_r & ~meas_r).sum()), "misses": int((~est_r & meas_r).sum()),
+           "wrong_total": int(wrong.sum()), "wrong_within_margin": int((wrong & near).sum()),
+           "runs_within_margin": int(near.sum())}
+    out["precision_pct"] = 100 * both / flagged if flagged else float("nan")
+    out["recall_pct"] = 100 * both / truly if truly else float("nan")
+    out["margin_share_pct"] = 100 * out["runs_within_margin"] / n if n else float("nan")
+    out["wrong_covered_pct"] = (100 * out["wrong_within_margin"] / out["wrong_total"]
+                                if out["wrong_total"] else float("nan"))
+    return out
+
+
+LEVEL_BINS = [-0.01, 0.2, 0.4, 0.6, 0.8, 99.0]
+LEVEL_LABELS = ["0.0-0.2", "0.2-0.4", "0.4-0.6", "0.6-0.8", "0.8+"]    # sort correctly as text
+
+
+def error_by_level(df):
+    """Typical error and bias by true wear level (held-out estimates)."""
+    d = df[df["VB_measured"].notna()].copy()
+    d["err"] = d["VB_estimated"] - d["VB_measured"]
+    d["level"] = pd.cut(d["VB_measured"], LEVEL_BINS, labels=LEVEL_LABELS)
+    out = d.groupby("level", observed=True).agg(
+        n_runs=("err", "size"), bias=("err", "mean"),
+        MAE=("err", lambda s: float(np.abs(s).mean()))).reset_index()
+    out.columns = ["Wear level (mm)", "Runs", "Bias (mm)", "Typical error (mm)"]
+    return out.round(3)
+
+
+def fleet_long(df, watch, replace):
+    """One row per (tool, run) with statuses and agreement, for the fleet history view."""
+    d = with_labels(df)
+    parts = []
+    for c in ("DOC", "feed"):
+        if c not in d.columns:
+            d[c] = np.nan
+    d["label"] = [f"Tool {int(t)}" + (f" | {m}" if m else "") +
+                  (f" | DOC {doc:g} | feed {fe:g}" if pd.notna(doc) and pd.notna(fe) else "")
+                  for t, m, doc, fe in zip(d["Tool"], d["Material"], d["DOC"], d["feed"])]
+    est_rank = _rank(d["VB_estimated"], watch, replace)
+    names = np.array(["OK", "Watch", "Replace"])
+    d["estimate"] = d["VB_estimated"]
+    d["measured"] = d["VB_measured"]
+    d["est_status"] = names[est_rank]
+    has_meas = d["VB_measured"].notna().to_numpy()
+    meas_rank = _rank(d["VB_measured"].fillna(0), watch, replace)
+    d["meas_status"] = np.where(has_meas, names[meas_rank], "No measurement")
+    agreement = np.where(est_rank == meas_rank, AGREEMENT_LABELS[0],
+                         np.where(est_rank > meas_rank, AGREEMENT_LABELS[1], AGREEMENT_LABELS[2]))
+    d["agreement"] = np.where(has_meas, agreement, "No measurement")
+    return d[["Tool", "label", "Material", "run", "estimate", "measured", "est_status",
+              "meas_status", "agreement"]].reset_index(drop=True)
+
+
+def fleet_order(long_df, group_by_condition):
+    """Row order (list of labels). Grouping puts the two replicate tools of a condition together."""
+    info = long_df.drop_duplicates("Tool")[["Tool", "label", "Material"]].copy()
+    if group_by_condition:
+        info["cond"] = info["label"].str.split(" \\| ", n=1).str[1].fillna("")
+        info = info.sort_values(["cond", "Tool"])
+    else:
+        info = info.sort_values("Tool")
+    return info["label"].tolist()
+
+
+# --------------------------------------------------------------------------
+# Static fallback figures (used if an interactive chart cannot be built)
+# --------------------------------------------------------------------------
+def plot_fleet_heatmap(long_df, order, mode, max_run):
+    from matplotlib.colors import ListedColormap
+    from matplotlib.figure import Figure
+    if mode == "Where they disagree":
+        field, cats = "agreement", list(AGREEMENT_LABELS)
+        colors = ["#cfd8dc", "#ef6c00", "#c62828"]
+    elif mode == "Status from the measured wear":
+        field, cats, colors = "meas_status", ["OK", "Watch", "Replace"], ["#2e7d32", "#ef6c00", "#c62828"]
+    else:
+        field, cats, colors = "est_status", ["OK", "Watch", "Replace"], ["#2e7d32", "#ef6c00", "#c62828"]
+    matrix = np.full((len(order), max_run), np.nan)
+    row_of = {label: i for i, label in enumerate(order)}
+    for _, r in long_df.iterrows():
+        if r["label"] in row_of and r[field] in cats and 1 <= r["run"] <= max_run:
+            matrix[row_of[r["label"]], int(r["run"]) - 1] = cats.index(r[field])
+    cmap = ListedColormap(colors).with_extremes(bad="white")
+    fig = Figure(figsize=(11, max(3.5, 0.32 * len(order) + 1)))
+    ax = fig.subplots()
+    ax.imshow(matrix, aspect="auto", cmap=cmap, vmin=0, vmax=len(cats) - 1, interpolation="nearest")
+    ax.set_yticks(range(len(order)))
+    ax.set_yticklabels(order, fontsize=7)
+    ax.set_xticks(range(max_run))
+    ax.set_xticklabels(range(1, max_run + 1), fontsize=7)
+    ax.set_xlabel("Run number (blank = no measurement at that run)")
+    from matplotlib.patches import Patch
+    ax.legend(handles=[Patch(color=c, label=l) for c, l in zip(colors, cats)],
+              loc="upper right", fontsize=7, framealpha=0.9)
+    fig.tight_layout()
+    return fig
+
+
+def plot_accuracy_scatter(df, watch, replace):
+    from matplotlib.figure import Figure
+    d = with_labels(df)
+    d = d[d["VB_measured"].notna()]
+    lim = float(max(d["VB_measured"].max(), d["VB_estimated"].max())) * 1.05
+    fig = Figure(figsize=(6.5, 6))
+    ax = fig.subplots()
+    for material, g in d.groupby("Material"):
+        ax.scatter(g["VB_measured"], g["VB_estimated"], s=22, alpha=0.75, label=material or "unknown")
+    ax.plot([0, lim], [0, lim], "k--", lw=1)
+    for level, color in ((watch, "#ef6c00"), (replace, "#c62828")):
+        ax.axhline(level, color=color, lw=0.8, ls=":")
+        ax.axvline(level, color=color, lw=0.8, ls=":")
+    ax.set_xlim(0, lim)
+    ax.set_ylim(0, lim)
+    ax.set_xlabel("Measured wear (mm)")
+    ax.set_ylabel("Estimated wear (mm)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig

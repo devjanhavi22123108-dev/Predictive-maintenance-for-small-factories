@@ -1,134 +1,119 @@
-# Machine-Adaptive AI-Based Tool-Wear Estimation for CNC Milling
+# CNC Tool-Wear Estimation and Monitoring Dashboard
 
-Estimate the flank wear **VB** (mm) of a CNC milling cutting tool from sensor
-measurements, using the NASA Milling Wear dataset, with a longer-term goal of
-machine-specific calibration.
+A college project that estimates CNC milling tool flank wear (VB, in mm) from recorded sensor measurements and presents the results in an interactive monitoring dashboard.
 
-**Scope:** CNC milling only. All data so far comes from a single machine
-(a Matsuura MC-510V), so this project makes **no claim of cross-machine
-generalisation**. Any adaptation experiment using only this dataset will be
-labelled as simulated.
+## What the project currently does
 
-**Status:** Phase 0 (repository and environment setup) only. No data analysis
-or modelling has been done yet.
+- Uses the NASA milling wear dataset, collected on one CNC machine.
+- Processes six sensor channels into run-level features.
+- Trains and evaluates models to estimate tool flank wear.
+- Includes saved model outputs, evaluation reports, and held-out demo predictions.
+- Provides a Streamlit dashboard for monitoring tool wear, reviewing individual tools, comparing estimates with measurements, and exploring a small calibration experiment.
 
-## Repository layout
+**Important scope note:** the available NASA data represents one machine. The calibration lab uses different tools/runs from that same machine. It is not a real second-machine experiment and does not establish cross-machine generalisation. The dashboard replays recorded data; it is not connected to a live CNC machine and does not forecast remaining tool life.
 
-```
-CNC-Tool-Wear-Estimation/
-├── data/
-│   ├── raw/            READ-ONLY original and provided files (see data/raw/README.md)
-│   └── processed/      generated datasets and features (not tracked by Git)
-├── notebooks/          Jupyter notebooks
-├── src/                project code (paths.py, check_environment.py, ...)
-├── models/             saved models (not tracked by Git)
-├── reports/            figures and written reports
-├── dashboard/          Streamlit app (later phase)
-├── tests/              unit tests
-├── requirements.txt    Python dependencies
-├── pytest.ini          test configuration
-└── .gitignore
-```
+## Dashboard preview and features
 
-## Setup
+The main dashboard is `dashboard/app.py` and has five sections:
 
-Requires **Python 3.12** (the version this was tested on) and Git.
+1. **Overview** – select a replay run, see which tools need attention, view suggested actions, and download the action list.
+2. **Fleet history** – compare tool wear/status across runs using a heatmap and inspect agreement between estimated and measured status.
+3. **Tool detail** – inspect one tool's estimated and measured wear, cutting conditions, run history, and suggested action.
+4. **How accurate is it?** – view model error, estimated-versus-measured plots, error by wear level, and example decision-threshold results.
+5. **Under the hood** – explore the same-machine calibration experiment and, if the original raw `.mat` file is available, inspect sensor signals.
 
-### 1. Get the code
+The Watch and Replace thresholds are adjustable examples, not engineering limits supplied by the dataset. Suggested actions are simple project-team decision-support rules, not validated machine-control instructions.
 
-```bash
-git clone <your-repository-url> CNC-Tool-Wear-Estimation
-cd CNC-Tool-Wear-Estimation
-```
+## Run the dashboard (Windows)
 
-### 2. Create and activate a virtual environment
+Open a terminal in the project folder — the folder containing `README.md` — and run:
 
-macOS / Linux:
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-Windows (PowerShell):
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+streamlit run dashboard/app.py
 ```
-(If PowerShell blocks the script, run
-`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, then retry.)
 
-You should see `(.venv)` at the start of your prompt.
+If PowerShell blocks activation, run this once in that terminal and activate again:
 
-### 3. Install dependencies
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+Streamlit will print a local URL, usually `http://localhost:8501`. Open that URL in your browser. Keep the terminal running while you use the dashboard; press `Ctrl+C` in the terminal to stop it.
+
+If you already have a project virtual environment, activate it and run only:
+
+```powershell
+python -m pip install -r requirements.txt
+streamlit run dashboard/app.py
+```
+
+## Run the dashboard (macOS / Linux)
+
+From the project folder:
 
 ```bash
-pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+streamlit run dashboard/app.py
 ```
 
-### 4. Place the raw data
+## Data needed
 
-The data files are too large for Git. Put them exactly here:
+The main dashboard uses the included `dashboard/demo_predictions.csv`. The Overview, Fleet history, Tool detail, accuracy, and calibration sections should work without the original raw NASA `.mat` file.
 
-```
+The optional raw Sensor view requires:
+
+```text
 data/raw/nasa_original/mill.mat
-data/raw/nasa_original/Readme.pdf
-data/raw/provided_cleaned/clean_milling_data.csv
 ```
 
-Then make them read-only (macOS / Linux / Git Bash):
-```bash
-chmod 444 data/raw/nasa_original/* data/raw/provided_cleaned/*
+That file is not included in this project package. If it is absent, the dashboard displays an explanatory message and the other sections remain available. The NASA dataset documentation PDF and data provenance notes are in `data/raw/`.
+
+## Project structure
+
+```text
+CNC-Tool-Wear-Estimation/
+├── dashboard/
+│   ├── app.py                  # Main dashboard; run this file
+│   ├── demo_predictions.csv    # Recorded held-out predictions used by dashboard
+│   └── archive/                # Earlier dashboard versions, for reference only
+├── data/
+│   ├── raw/                    # Dataset documentation and provenance notes
+│   └── processed/              # Extracted run-level data and model predictions
+├── models/                     # Saved model artifact
+├── reports/                    # Model, data-audit and calibration reports
+├── src/                        # Data processing, modelling and dashboard logic
+├── tests/                      # Automated tests
+├── requirements.txt
+└── README.md
 ```
-On Windows, right-click each file, choose Properties, and tick "Read-only".
-(Details and checksum verification: `data/raw/README.md`.)
 
-### 5. Verify everything
+## Verify the project
+
+With the virtual environment activated and dependencies installed:
 
 ```bash
-python -m src.check_environment
 python -m unittest discover -s tests -t . -v
 ```
 
-Expected: `RESULT: PASS` from the first command and `OK` from the second.
-Once pytest is installed you can also run `pytest`.
+Or, if using pytest:
 
-### 6. Lock the exact versions (first time only)
+```bash
+python -m pytest
+```
 
-`streamlit`, `pytest` and `notebook` are listed in `requirements.txt` without
-version numbers. After step 3, run `pip freeze`, copy the exact versions of
-those three packages into `requirements.txt`, and commit.
+## Interpretation and limitations
 
-## Rules this project follows
+- Predictions in the dashboard are precomputed held-out estimates from the included demo CSV, not live model inference from a connected machine.
+- The model estimates current flank wear after a recorded run; it does not predict remaining useful tool life.
+- Performance is based on the available recorded dataset and should not be assumed to transfer to other machines, factories, or operating conditions.
+- The dashboard's example thresholds and maintenance actions are for demonstration and need domain validation before any operational use.
+- The raw sensor plot is optional and depends on the missing `mill.mat` file.
 
-- Raw data is never modified, overwritten or deleted by project code.
-  Every output path goes through `src.paths.safe_output_path()`, which refuses
-  to write inside `data/raw/`.
-- Processed data and features live in `data/processed/`, separate from raw data.
-- Nothing is silently dropped from the data. Any exclusion is logged and justified.
-- Unknown metadata (units, sampling rates, provenance) is marked unknown, not guessed.
+## Earlier dashboard versions
 
-## What has and has not been verified (Phase 0)
-
-Verified by actually running it where this repository was built:
-- Folder structure created and Git repository initialised.
-- The raw-data copies are byte-identical to the supplied files, with SHA-256
-  checksums recorded and re-checked.
-- `python -m src.check_environment` passes, and 15 unit tests pass
-  (run with `unittest`).
-
-**Not verified there, so please check on your machine:**
-- `pip install -r requirements.txt` was **not run**: the build environment had
-  no internet access. The seven pinned packages were already installed
-  at the pinned versions; `streamlit`, `pytest` and `notebook` were not
-  installed there at all.
-- The virtual environment used there was created with `--system-site-packages`
-  to work offline. It is **not** the isolated environment that the
-  instructions above create.
-- The build environment ran as an administrator (root), which ignores file
-  permissions, so the "read-only" protection was checked by reading the
-  permission bits, not by attempting a write.
-- The test files are written to also work with pytest, but pytest itself has
-  not been run.
-- Windows instructions are written but untested.
-- The Git author identity in the history is a placeholder
-  (`CNC Project Student <student@example.com>`).
+Earlier `app_v2.py` and `app_v3.py` files are retained under `dashboard/archive/` for reference. The single supported launch point for the current project is `dashboard/app.py`.
